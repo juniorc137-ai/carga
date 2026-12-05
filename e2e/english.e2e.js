@@ -1,0 +1,42 @@
+// Carga in English: smoke test of every screen. Usage: NODE_PATH=$(npm root -g) node e2e/english.e2e.js
+const { chromium } = require('playwright'); const path = require('path');
+const FILE = 'file://' + path.resolve(__dirname, '../index.html'); const SHOTS = path.resolve(__dirname, '../.shots');
+const R = []; const errors = []; const ok = (id, c, m) => R.push([id, !!c, m]);
+const PT = /[áéíóúâêôãõçÁÉÍÓÚÂÊÔÃÕÇ]|\b(treino|treinos|séries|serie|exerc[ií]cio|salvar|excluir|descanso|semana|semanas|hoje|ontem|carga \(|modelo|modelos|ajustes|adicionar|cancelar|fechar|voltar|peso|meta|nenhum|sem )\b/i;
+(async () => {
+  const b = await chromium.launch(); const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+  const p = await ctx.newPage(); p.on('pageerror', e => errors.push(e.message));
+  await p.route(/fonts\.(googleapis|gstatic)\.com/, r => r.abort()); await p.goto(FILE);
+  const seen = {}; const scan = async name => { const t = await p.evaluate(() => document.body.innerText + ' ' + [...document.querySelectorAll('[aria-label],[placeholder],[title]')].map(e => (e.getAttribute('aria-label') || '') + ' ' + (e.getAttribute('placeholder') || '') + ' ' + (e.getAttribute('title') || '')).join(' ')); const bad = t.split(/\n|  +/).filter(l => PT.test(l)).slice(0, 6); seen[name] = bad; ok('EN-' + name, bad.length === 0, bad.length ? 'Portuguese left: ' + bad.join(' | ').slice(0, 200) : 'English only'); };
+  ok('TABS', (await p.$$eval('.tabs nav button span', s => s.map(x => x.textContent))).join() === 'Home,Analytics,Workout,Exercises,More', 'tabs: Home, Analytics, Workout, Exercises, More');
+  await scan('home-empty');
+  await p.click('[data-a=tab][data-v=center]'); await scan('train');
+  ok('TPL', await p.isVisible('text=A · Overhead Press') && await p.isVisible('text=Full Body A') && await p.isVisible('text=My A–E program'), 'templates and programs in English');
+  await p.click('[data-a=openTpl][data-id=tpl-vj-a]'); await scan('template'); await p.screenshot({ path: `${SHOTS}/en-template.png` });
+  await p.click('[data-a=startTpl][data-id=tpl-vj-a]'); await scan('active');
+  ok('EX-NAME', await p.isVisible('text=Overhead Press') && await p.isVisible('text=Dumbbell Lateral Raise') && await p.isVisible('text=Kneeling Cable Crunch'), 'Gravitus exercise names');
+  await p.fill('#kg-0-2', '40'); await p.dispatchEvent('#kg-0-2', 'change'); await p.click('[data-a=toggleDone][data-e="0"][data-s="0"]');
+  ok('RAMP', (await p.inputValue('#kg-0-0')) === '20' && (await p.textContent('.rest')).includes('Skip'), '50% ramp set and rest timer with Skip');
+  await p.screenshot({ path: `${SHOTS}/en-active.png` }); await p.click('[data-a=exMenu][data-e="0"]'); await scan('exmenu'); await p.click('[data-a=closeModal]');
+  await p.click('[data-a=addEx]'); await scan('picker'); await p.click('[data-a=newEx]'); await scan('newex'); await p.click('[data-a=closeModal]');
+  await p.click('[data-a=finish]'); await scan('submit'); ok('SUBMIT', await p.isVisible('text=Submit Workout') && await p.isVisible('[data-a=saveWorkout] >> text=Submit'), 'Submit Workout sheet'); await p.screenshot({ path: `${SHOTS}/en-submit.png` });
+  await p.click('[data-a=saveWorkout]'); await scan('summary');
+  await p.click('[data-a=tab][data-v=home]'); await p.evaluate(() => { A.loadExample() }); await scan('home'); await p.screenshot({ path: `${SHOTS}/en-home.png` });
+  await p.click('[data-a=startEmpty]'); const nm = await p.inputValue('#wname'); ok('AUTONAME', /^(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day (Morning|Afternoon|Evening|Night) Workout$/.test(nm), 'empty workout named like Gravitus: ' + nm);
+  await p.click('[data-a=discardActive]'); await scan('discard'); await p.click('[data-a=askOk]');
+  await p.click('[data-a=tab][data-v=prog]'); await scan('analytics'); await p.screenshot({ path: `${SHOTS}/en-analytics.png` });
+  await p.click('[data-a=muscleDetail]'); await scan('muscles'); await p.click('[data-a=closeModal]');
+  await p.click('[data-a=openExercise] >> nth=0'); await scan('exercise');
+  await p.click('[data-a=tab][data-v=library]'); await scan('library');
+  await p.click('[data-a=tab][data-v=more]'); await scan('more'); await p.click('[data-a=go][data-v=hist]'); await scan('history'); await p.click('[data-a=openSession] >> nth=0'); await scan('session');
+  await p.click('[data-a=tab][data-v=more]'); await p.click('[data-a=go][data-v=tools]'); await scan('tools');
+  await p.click('[data-a=tab][data-v=more]'); await p.click('[data-a=go][data-v=settings]'); await scan('settings');
+  await p.click('[data-a=tab][data-v=more]'); await p.click('[data-a=go][data-v=generator]'); await p.click('[data-a=genRun]'); await scan('generator');
+  // migration from the Portuguese version
+  await p.evaluate(() => { const s = JSON.parse(localStorage.getItem('carga.v1')); s.seedV = 2; s.templates['tpl-fb-a'].name = 'Corpo inteiro A'; s.templates['tpl-fb-a'].updatedAt = 1; s.templates['tpl-vj-a'].name = 'A · Desenvolvimento'; s.templates['tpl-vj-a'].updatedAt = 2; s.templates['tpl-vj-b'].name = 'Meu treino B'; s.templates['tpl-vj-b'].updatedAt = 99; s.programs['prg-vj'].name = 'Meu programa A–E'; s.programs['prg-vj'].updatedAt = 2; const w = Object.values(s.workouts)[0]; w.name = 'Treino livre'; localStorage.setItem('carga.v1', JSON.stringify(s)) });
+  await p.reload(); const mg = await p.evaluate(() => ({ a: S.templates['tpl-fb-a'].name, b: S.templates['tpl-vj-a'].name, c: S.templates['tpl-vj-b'].name, d: S.programs['prg-vj'].name, n: Object.values(S.workouts).filter(w => w.name === 'Treino livre').length, cnt: Object.keys(S.workouts).length }));
+  ok('MIGRATE', mg.a === 'Full Body A' && mg.b === 'A · Overhead Press' && mg.c === 'Meu treino B' && mg.d === 'My A–E program' && mg.n === 0, 'existing data renamed, user-edited names kept: ' + JSON.stringify(mg));
+  await b.close();
+  const pass = R.filter(r => r[1]).length; R.forEach(([i, q, m]) => console.log((q ? 'PASS' : 'FAIL') + '  ' + i.padEnd(16) + m));
+  console.log(`\n${pass}/${R.length} passed; page errors: ${errors.length}`); errors.forEach(e => console.log('  ERR ' + e));
+})();
